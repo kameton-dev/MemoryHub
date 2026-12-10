@@ -4,8 +4,8 @@ MemoryHub — MCP-сервер для долговременной памяти 
 
 ## Возможности
 
-- Bearer-аутентификация по API-токенам.
-- SHA-256 хеши токенов хранятся в SQLite; исходный токен показывается только при создании.
+- OAuth 2.1-аутентификация: авторизация выполняется у настроенного OAuth-провайдера, а access tokens проверяются через RFC 7662 introspection.
+- OAuth Protected Resource Metadata для автоматического обнаружения провайдера MCP-клиентами.
 - Scopes: `memory:read`, `memory:write` и `memory:admin`.
 - Проекты, поиск и получение записей памяти, обновление и архивирование.
 - Защита MCP транспорта от DNS rebinding.
@@ -37,6 +37,13 @@ MemoryHub — MCP-сервер для долговременной памяти 
 | `MEMORYHUB_PORT` | `8765` | Порт Uvicorn |
 | `MEMORYHUB_ALLOWED_HOSTS` | локальные адреса | Список разрешённых значений `Host`, через запятую |
 | `MEMORYHUB_ALLOWED_ORIGINS` | локальные origins | Список разрешённых `Origin`, через запятую |
+| `MEMORYHUB_PUBLIC_RESOURCE_URL` | `http://127.0.0.1:8765/mcp` | Публичный URL MCP-ресурса; audience OAuth access token |
+| `MEMORYHUB_OAUTH_ISSUER_URL` | — | Issuer URL OAuth authorization server |
+| `MEMORYHUB_OAUTH_INTROSPECTION_URL` | — | RFC 7662 endpoint проверки access tokens |
+| `MEMORYHUB_OAUTH_CLIENT_ID` | — | Client ID серверного клиента для introspection |
+| `MEMORYHUB_OAUTH_CLIENT_SECRET` | — | Секрет серверного клиента для introspection |
+
+OAuth issuer, endpoint introspection, client ID и secret обязательны. Сервер завершит запуск с ошибкой, если они не заданы. OAuth-провайдер должен поддерживать Authorization Code с PKCE и scopes `memory:read`, `memory:write`, `memory:admin`; MCP-клиенты должны быть зарегистрированы у него (или использовать его Dynamic Client Registration).
 
 ## Развёртывание на Debian/Ubuntu
 
@@ -88,38 +95,11 @@ MemoryHub — MCP-сервер для долговременной памяти 
 
    Прокси должен передавать `Host` и `Authorization`, не буферизовать SSE и допускать длительные ответы.
 
-## API-токены
-
-Создайте отдельный токен для каждого клиента с нужными scopes. Команда печатает токен один раз — сохраните его в менеджере секретов и не отправляйте в логи или Git:
-
-```bash
-sudo -u memoryhub env MEMORYHUB_DATABASE_URL='sqlite:////var/lib/memoryhub/memory.db' \
-  /opt/memoryhub/venv/bin/python /opt/memoryhub/token_manager.py create \
-  --name claude-ai --scopes memory:read memory:write
-```
-
-Просмотр имён, scopes и статусов не раскрывает токены:
-
-```bash
-sudo -u memoryhub env MEMORYHUB_DATABASE_URL='sqlite:////var/lib/memoryhub/memory.db' \
-  /opt/memoryhub/venv/bin/python /opt/memoryhub/token_manager.py list
-```
-
-Отзыв токена:
-
-```bash
-sudo -u memoryhub env MEMORYHUB_DATABASE_URL='sqlite:////var/lib/memoryhub/memory.db' \
-  /opt/memoryhub/venv/bin/python /opt/memoryhub/token_manager.py revoke --id 1
-```
-
-Если в env-файле задан другой `MEMORYHUB_DATABASE_URL`, укажите то же значение в команде управления токенами.
-
 ## Подключение MCP-клиента
 
-Используйте публичный HTTPS адрес MCP endpoint, например `https://mcp.example.com/mcp`. Для Claude Custom Connector выберите **No sign-in** и добавьте обязательный request header:
+Настройте OAuth-провайдера и секрет introspection-клиента в `/etc/memoryhub/memoryhub.env`, затем перезапустите MemoryHub. Укажите MCP endpoint, например `https://memoryhub.example.com/mcp`, в настройках MCP-клиента и выберите OAuth. Клиент обнаружит OAuth endpoints через Protected Resource Metadata и authorization server metadata. В провайдере выдавайте только необходимые scopes: `memory:read`, `memory:write` либо `memory:admin`.
 
-- Name: `authorization`
-- Value: `Bearer <созданный API-токен>`
+Внешний OAuth-провайдер отвечает за экран входа и согласие пользователя. MemoryHub проверяет access token сервер-сервером, проверяет его `active`, `iss` (если провайдер его возвращает), `aud` и scopes. Вручную создавать API-токены или вставлять секрет в настройки MCP-клиента больше не нужно. OAuth протокол передаёт access token в `Authorization: Bearer` заголовке автоматически.
 
 Проверьте сервис и журнал после подключения:
 
@@ -128,19 +108,13 @@ sudo systemctl status memoryhub --no-pager
 sudo journalctl -u memoryhub -n 100 --no-pager
 ```
 
-Чтобы вручную проверить публичный `initialize`, задайте токен в переменной оболочки и отправьте JSON-RPC запрос. Не вставляйте настоящий токен непосредственно в сохраняемую команду:
+Чтобы проверить discovery, получите Protected Resource Metadata:
 
 ```bash
-read -rsp 'MemoryHub token: ' MEMORYHUB_TOKEN; echo
-curl -i https://mcp.example.com/mcp \
-  -H "Authorization: Bearer $MEMORYHUB_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"manual-check","version":"1.0"}}}'
-unset MEMORYHUB_TOKEN
+curl -i https://memoryhub.example.com/.well-known/oauth-protected-resource/mcp
 ```
 
-Успешный ответ — `HTTP 200`, JSON-RPC `result` и, для stateful Streamable HTTP, заголовок `Mcp-Session-Id`.
+Метаданные должны указывать настроенный `MEMORYHUB_OAUTH_ISSUER_URL`. Запросы к `/mcp` без OAuth access token получают `401` и ссылку на эти метаданные.
 
 ## Локальный запуск
 
@@ -155,6 +129,11 @@ export MEMORYHUB_HOST='127.0.0.1'
 export MEMORYHUB_PORT='8765'
 export MEMORYHUB_ALLOWED_HOSTS='127.0.0.1,127.0.0.1:*,localhost,localhost:*'
 export MEMORYHUB_ALLOWED_ORIGINS='http://127.0.0.1:8765,http://localhost:8765'
+export MEMORYHUB_PUBLIC_RESOURCE_URL='http://127.0.0.1:8765/mcp'
+export MEMORYHUB_OAUTH_ISSUER_URL='https://auth.example.com'
+export MEMORYHUB_OAUTH_INTROSPECTION_URL='https://auth.example.com/oauth/introspect'
+export MEMORYHUB_OAUTH_CLIENT_ID='memoryhub-resource-server'
+export MEMORYHUB_OAUTH_CLIENT_SECRET='replace-with-a-secret'
 python main.py
 ```
 

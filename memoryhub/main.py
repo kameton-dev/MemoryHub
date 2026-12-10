@@ -1,14 +1,14 @@
 
-from mcp.server.transport_security import TransportSecuritySettings
-from config import settings
-from auth import require_scope
-from middleware import BearerAuthMiddleware
+from mcp.server.auth.settings import AuthSettings
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import select, or_, func
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy import select, or_, func
 
+from auth import OAuthIntrospectionVerifier, require_scope
+from config import settings
 from database import (
     SessionLocal,
     Project,
@@ -16,6 +16,8 @@ from database import (
     init_db,
     log_action,
 )
+
+settings.validate_oauth()
 
 mcp = FastMCP(
     "MemoryHub",
@@ -28,6 +30,13 @@ mcp = FastMCP(
     host=settings.host,
     port=settings.port,
     streamable_http_path="/mcp",
+    token_verifier=OAuthIntrospectionVerifier(),
+    auth=AuthSettings(
+        issuer_url=settings.oauth_issuer_url,
+        resource_server_url=settings.public_resource_url,
+        validate_token_resource=False,
+        required_scopes=[],
+    ),
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=settings.allowed_hosts,
@@ -330,7 +339,7 @@ def memory_delete(memory_id: int) -> str:
 
         return f"Memory {memory_id} archived."
 
-app = BearerAuthMiddleware(mcp.streamable_http_app())
+app = mcp.streamable_http_app()
 
 if __name__ == "__main__":
     init_db()
