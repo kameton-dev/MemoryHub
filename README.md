@@ -42,8 +42,26 @@ MemoryHub — MCP-сервер для долговременной памяти 
 | `MEMORYHUB_OAUTH_INTROSPECTION_URL` | — | RFC 7662 endpoint проверки access tokens |
 | `MEMORYHUB_OAUTH_CLIENT_ID` | — | Client ID серверного клиента для introspection |
 | `MEMORYHUB_OAUTH_CLIENT_SECRET` | — | Секрет серверного клиента для introspection |
+| `MEMORYHUB_OAUTH_EXPECTED_AUDIENCES` | `MEMORYHUB_PUBLIC_RESOURCE_URL` | Допустимые значения `aud`, через запятую |
+| `MEMORYHUB_OAUTH_CLAIM_MAPPER` | `scopes` | Mapper прав: `scopes` или `zitadel_project_roles` |
+| `MEMORYHUB_ZITADEL_ROLES_PROJECT_ID` | — | ID проекта, из claim которого mapper читает ZITADEL-роли |
+| `MEMORYHUB_ZITADEL_READ_ROLE` | `memory.read` | ZITADEL role key для `memory:read` |
+| `MEMORYHUB_ZITADEL_WRITE_ROLE` | `memory.write` | ZITADEL role key для `memory:write` |
+| `MEMORYHUB_ZITADEL_ADMIN_ROLE` | — | Необязательный role key для `memory:admin` |
 
 OAuth issuer, endpoint introspection, client ID и secret обязательны. Сервер завершит запуск с ошибкой, если они не заданы. OAuth-провайдер должен поддерживать Authorization Code с PKCE и scopes `memory:read`, `memory:write`, `memory:admin`; MCP-клиенты должны быть зарегистрированы у него (или использовать его Dynamic Client Registration).
+
+### ZITADEL
+
+Форматы claims, scopes и настройки DCR описаны в официальной документации: [claims](https://zitadel.com/docs/apis/openidoauth/claims), [scopes](https://zitadel.com/docs/apis/openidoauth/scopes), [Dynamic Client Registration](https://zitadel.com/docs/guides/integrate/dynamic-client-registration).
+
+Для ZITADEL включите DCR, используемый MCP-клиентом, и зарегистрируйте у него OAuth-клиента MemoryHub для introspection. ZITADEL указывает `azp` как client ID в introspection response; MemoryHub принимает `azp` или стандартное поле `client_id`, но отклоняет ответ без client ID либо при несовпадении обоих полей.
+
+Для project-role mapping задайте `MEMORYHUB_OAUTH_CLAIM_MAPPER=zitadel_project_roles` и `MEMORYHUB_ZITADEL_ROLES_PROJECT_ID=403371216548684906`. Mapper читает только claim `urn:zitadel:iam:org:project:403371216548684906:roles`; role keys `memory.read` и `memory.write` дают соответствующие права MemoryHub. `memory:admin` выдаётся только если задан отдельный `MEMORYHUB_ZITADEL_ADMIN_ROLE` и эта роль присутствует в claim. Обычные OAuth scopes `memory:read`, `memory:write` и `memory:admin` продолжают обрабатываться независимо от mapper-а.
+
+Для ZITADEL настройте `MEMORYHUB_OAUTH_EXPECTED_AUDIENCES=403515560165504025` (или явный список ожидаемых audience значений вашего экземпляра). Это ID проекта **ZITADEL DCR**. Он не задаёт имя claims и не заменяет ID проекта MemoryHub, используемый для role claim. Если для выдачи ролей запрашиваются ZITADEL scopes `urn:zitadel:iam:org:project:id:403371216548684906:aud` и `urn:zitadel:iam:org:projects:roles`, дополнительный audience проекта MemoryHub не ослабляет проверку: introspection response всё равно должен содержать как минимум одно значение из настроенного allow-list.
+
+В ZITADEL DCR отключён по умолчанию. Открытая регистрация, которую требуют MCP-клиенты до входа пользователя, должна быть включена и защищена настройками регистрации и ограничением запросов в ZITADEL.
 
 ## Развёртывание на Debian/Ubuntu
 
@@ -99,7 +117,7 @@ OAuth issuer, endpoint introspection, client ID и secret обязательны
 
 Настройте OAuth-провайдера и секрет introspection-клиента в `/etc/memoryhub/memoryhub.env`, затем перезапустите MemoryHub. Укажите MCP endpoint, например `https://memoryhub.example.com/mcp`, в настройках MCP-клиента и выберите OAuth. Клиент обнаружит OAuth endpoints через Protected Resource Metadata и authorization server metadata. В провайдере выдавайте только необходимые scopes: `memory:read`, `memory:write` либо `memory:admin`.
 
-Внешний OAuth-провайдер отвечает за экран входа и согласие пользователя. MemoryHub проверяет access token сервер-сервером, проверяет его `active`, `iss` (если провайдер его возвращает), `aud` и scopes. Вручную создавать API-токены или вставлять секрет в настройки MCP-клиента больше не нужно. OAuth протокол передаёт access token в `Authorization: Bearer` заголовке автоматически.
+Внешний OAuth-провайдер отвечает за экран входа и согласие пользователя. MemoryHub проверяет access token сервер-сервером: обязательны `active`, точный `iss`, хотя бы одно совпадение `aud` с настроенным allow-list, непрошедший срок `exp`, непустой `sub` и client ID (`client_id` или ZITADEL `azp`). Вручную создавать API-токены или вставлять секрет в настройки MCP-клиента больше не нужно. OAuth протокол передаёт access token в `Authorization: Bearer` заголовке автоматически.
 
 Проверьте сервис и журнал после подключения:
 

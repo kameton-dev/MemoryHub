@@ -1,8 +1,11 @@
 """OAuth access-token verification for the MemoryHub resource server."""
 
+import time
+
 import httpx
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from auth_mappers import map_access_scopes
 from config import settings
 
 
@@ -30,36 +33,60 @@ class OAuthIntrospectionVerifier(TokenVerifier):
             return None
 
         issuer = payload.get("iss")
-        if issuer and issuer.rstrip("/") != settings.oauth_issuer_url.rstrip("/"):
+        if (
+            not isinstance(issuer, str)
+            or issuer.rstrip("/") != settings.oauth_issuer_url.rstrip("/")
+        ):
             return None
 
         audience = payload.get("aud")
-        audiences = audience if isinstance(audience, list) else [audience]
-        if settings.public_resource_url not in audiences:
+        if isinstance(audience, str):
+            audiences = [audience]
+        elif isinstance(audience, list) and all(
+            isinstance(value, str) for value in audience
+        ):
+            audiences = audience
+        else:
+            return None
+        if not set(audiences).intersection(settings.oauth_expected_audiences):
             return None
 
         scopes = payload.get("scope", "")
         if not isinstance(scopes, str):
             return None
 
-        client_id = payload.get("client_id")
-        if not isinstance(client_id, str) or not client_id:
+        client_id = payload.get("client_id") or payload.get("azp")
+        if (
+            not isinstance(client_id, str)
+            or not client_id
+            or (
+                payload.get("client_id") is not None
+                and payload.get("azp") is not None
+                and payload["client_id"] != payload["azp"]
+            )
+        ):
             return None
 
         expires_at = payload.get("exp")
-        if expires_at is not None and (
-            not isinstance(expires_at, int) or isinstance(expires_at, bool)
+        if (
+            not isinstance(expires_at, int)
+            or isinstance(expires_at, bool)
+            or expires_at <= time.time()
         ):
             return None
 
         subject = payload.get("sub")
-        if subject is not None and not isinstance(subject, str):
+        if not isinstance(subject, str) or not subject:
             return None
+
+        mapped_scopes = map_access_scopes(
+            payload, set(scopes.split()), settings
+        )
 
         return AccessToken(
             token=token,
             client_id=client_id,
-            scopes=scopes.split(),
+            scopes=sorted(mapped_scopes),
             expires_at=expires_at,
             resource=settings.public_resource_url,
             subject=subject,
