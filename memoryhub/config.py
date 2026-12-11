@@ -40,6 +40,11 @@ class Settings:
             ),
         )
     )
+    oauth_additional_scopes: list[str] = field(
+        default_factory=lambda: _csv_setting(
+            "MEMORYHUB_OAUTH_ADDITIONAL_SCOPES", ""
+        )
+    )
     oauth_claim_mapper: str = os.getenv(
         "MEMORYHUB_OAUTH_CLAIM_MAPPER", "scopes"
     )

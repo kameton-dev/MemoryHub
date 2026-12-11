@@ -33,8 +33,9 @@ class OAuthIntrospectionVerifier(TokenVerifier):
             return None
 
         issuer = payload.get("iss")
-        if (
+        if "iss" in payload and (
             not isinstance(issuer, str)
+            or not issuer
             or issuer.rstrip("/") != settings.oauth_issuer_url.rstrip("/")
         ):
             return None
@@ -68,15 +69,18 @@ class OAuthIntrospectionVerifier(TokenVerifier):
             return None
 
         expires_at = payload.get("exp")
-        if (
+        if "exp" in payload and (
             not isinstance(expires_at, int)
             or isinstance(expires_at, bool)
+            or expires_at is None
             or expires_at <= time.time()
         ):
             return None
 
         subject = payload.get("sub")
-        if not isinstance(subject, str) or not subject:
+        if "sub" in payload and (
+            not isinstance(subject, str) or not subject
+        ):
             return None
 
         mapped_scopes = map_access_scopes(

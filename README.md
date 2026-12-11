@@ -43,6 +43,7 @@ MemoryHub — MCP-сервер для долговременной памяти 
 | `MEMORYHUB_OAUTH_CLIENT_ID` | — | Client ID серверного клиента для introspection |
 | `MEMORYHUB_OAUTH_CLIENT_SECRET` | — | Секрет серверного клиента для introspection |
 | `MEMORYHUB_OAUTH_EXPECTED_AUDIENCES` | `MEMORYHUB_PUBLIC_RESOURCE_URL` | Допустимые значения `aud`, через запятую |
+| `MEMORYHUB_OAUTH_ADDITIONAL_SCOPES` | пусто | Дополнительные OAuth scopes, через запятую; публикуются MCP и обязательны для каждого access token |
 | `MEMORYHUB_OAUTH_CLAIM_MAPPER` | `scopes` | Mapper прав: `scopes` или `zitadel_project_roles` |
 | `MEMORYHUB_ZITADEL_ROLES_PROJECT_ID` | — | ID проекта, из claim которого mapper читает ZITADEL-роли |
 | `MEMORYHUB_ZITADEL_READ_ROLE` | `memory.read` | ZITADEL role key для `memory:read` |
@@ -59,7 +60,11 @@ OAuth issuer, endpoint introspection, client ID и secret обязательны
 
 Для project-role mapping задайте `MEMORYHUB_OAUTH_CLAIM_MAPPER=zitadel_project_roles` и `MEMORYHUB_ZITADEL_ROLES_PROJECT_ID=403371216548684906`. Mapper читает только claim `urn:zitadel:iam:org:project:403371216548684906:roles`; role keys `memory.read` и `memory.write` дают соответствующие права MemoryHub. `memory:admin` выдаётся только если задан отдельный `MEMORYHUB_ZITADEL_ADMIN_ROLE` и эта роль присутствует в claim. Обычные OAuth scopes `memory:read`, `memory:write` и `memory:admin` продолжают обрабатываться независимо от mapper-а.
 
-Для ZITADEL настройте `MEMORYHUB_OAUTH_EXPECTED_AUDIENCES=403515560165504025` (или явный список ожидаемых audience значений вашего экземпляра). Это ID проекта **ZITADEL DCR**. Он не задаёт имя claims и не заменяет ID проекта MemoryHub, используемый для role claim. Если для выдачи ролей запрашиваются ZITADEL scopes `urn:zitadel:iam:org:project:id:403371216548684906:aud` и `urn:zitadel:iam:org:projects:roles`, дополнительный audience проекта MemoryHub не ослабляет проверку: introspection response всё равно должен содержать как минимум одно значение из настроенного allow-list.
+Для ZITADEL настройте `MEMORYHUB_OAUTH_EXPECTED_AUDIENCES=403515560165504025` (или явный список ожидаемых audience значений вашего экземпляра). Это ID проекта **ZITADEL DCR**. Он не задаёт имя claim и не заменяет ID проекта MemoryHub, используемый для role claim.
+
+Чтобы MCP-клиент запросил claim для конкретного проекта, задайте `MEMORYHUB_OAUTH_ADDITIONAL_SCOPES=urn:zitadel:iam:org:project:id:403371216548684906:aud,urn:zitadel:iam:org:projects:roles`. MCP SDK публикует этот список в `scopes_supported` Protected Resource Metadata; согласно поведению SDK, все объявленные здесь scopes также обязательны в access token на каждом запросе. Сначала ZITADEL добавит проект MemoryHub в audience, затем `projects:roles` запросит project-specific role claims для проектов из audience. Mapper всё равно читает только claim проекта `403371216548684906`; audience token по-прежнему должен совпасть с отдельно настроенным allow-list, например с ID проекта ZITADEL DCR `403515560165504025`.
+
+Не полагайтесь только на Assert Roles on Authentication: он может включить общие project roles, но для mapper-а нужен именно project-specific claim. Его scope и структура описаны в документации ZITADEL: [claims](https://zitadel.com/docs/apis/openidoauth/claims) и [scopes](https://zitadel.com/docs/apis/openidoauth/scopes).
 
 В ZITADEL DCR отключён по умолчанию. Открытая регистрация, которую требуют MCP-клиенты до входа пользователя, должна быть включена и защищена настройками регистрации и ограничением запросов в ZITADEL.
 

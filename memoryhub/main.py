@@ -35,7 +35,7 @@ mcp = FastMCP(
         issuer_url=settings.oauth_issuer_url,
         resource_server_url=settings.public_resource_url,
         validate_token_resource=False,
-        required_scopes=[],
+        required_scopes=settings.oauth_additional_scopes,
     ),
     transport_security=TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
